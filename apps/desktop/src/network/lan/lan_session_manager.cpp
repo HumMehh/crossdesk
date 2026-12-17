@@ -4,6 +4,8 @@
 #include <openssl/rand.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdlib>
 #include <thread>
 
 #ifdef _WIN32
@@ -14,6 +16,9 @@ namespace crossdesk::lan {
 namespace {
 using Clock = std::chrono::steady_clock;
 using Json = nlohmann::json;
+// Both peers pin these ports for the symmetric USB tunnel relay.
+constexpr uint16_t kUsbViewerMediaPort = 48610;
+constexpr uint16_t kUsbHostMediaPort = 48611;
 template <class T>
 bool Ready(std::future<T>& future) {
   return future.valid() &&
@@ -100,6 +105,8 @@ void Session::Status(MiniRtcConnectionStatus status) {
 }
 SessionManager::SessionManager(std::filesystem::path path, Hooks hooks)
     : identity_(std::move(path)), hooks_(std::move(hooks)) {
+  usb_direct_ = std::getenv("CROSSDESK_USB_DIRECT") != nullptr;
+  transport_.SetAllowLoopback(usb_direct_);
   identity_.Load();
   access_password_ = identity_.ReadPassword();
 #ifdef _WIN32
@@ -127,6 +134,10 @@ SessionManager::SessionManager(MiniRtcPeerPtr* controller_peer, Hooks hooks)
   hooks_.prepare = [controller_peer](const SessionPtr&) {
     return [controller_peer] { return Prepared{controller_peer, {}, {}}; };
   };
+}
+void SessionManager::SetUsbDirect(bool enabled) {
+  usb_direct_ = enabled;
+  transport_.SetAllowLoopback(enabled);
 }
 SessionManager::~SessionManager() {
   Stop();
@@ -489,8 +500,14 @@ void SessionManager::Prepare(const SessionPtr& s) {
     s->remote_id = RandomHex(16);
   }
   auto work = hooks_.prepare(s);
+  const bool usb_loopback =
+      usb_direct_ && IsLoopbackAddress(s->channel->local_address) &&
+      IsLoopbackAddress(s->channel->remote_address);
+  const uint16_t usb_media_port =
+      s->incoming ? kUsbHostMediaPort : kUsbViewerMediaPort;
   prepare_jobs_.push_back(
-      {s, std::async(std::launch::async, [s, work = std::move(work)] {
+      {s, std::async(std::launch::async,
+                     [s, work = std::move(work), usb_loopback, usb_media_port] {
          if (s->closing) return Prepared{};
          Prepared prepared = work();
          if (!prepared.peer || s->closing) return prepared;
@@ -506,6 +523,11 @@ void SessionManager::Prepare(const SessionPtr& s) {
          options.send_signal = Session::SendSignal;
          options.on_error = Session::Error;
          options.context = s.get();
+         if (usb_loopback) {
+           options.allow_loopback = true;
+           options.udp_port = usb_media_port;
+           options.advertised_local_address = "192.0.2.1";
+         }
          if (MiniRtcInitDirectPeer(prepared.peer, &options) != 0 ||
              (!s->closing &&
               MiniRtcStartDirectSession(prepared.peer, !s->incoming) != 0))
@@ -969,7 +991,8 @@ void SessionManager::Tick() {
       interfaces_ = identity_.listen_all() ? local_interfaces : LocalIpInterfaces(true);
       RefreshListeners();
     }
-    for (auto& [_, s] : sessions_)
+    for (auto& [_, s] : sessions_) {
+      if (usb_direct_ && IsLoopbackAddress(s->channel->local_address)) continue;
       if (s->phase != Session::Connecting &&
           !s->channel->local_address.empty() &&
           std::none_of(local_interfaces.begin(), local_interfaces.end(),
@@ -977,6 +1000,7 @@ void SessionManager::Tick() {
                          return i.address == address;
                        }))
         Close(s, "InterfaceRemoved");
+    }
   }
   for (auto it = cleanup_jobs_.begin(); it != cleanup_jobs_.end();)
     if (Ready(*it)) {

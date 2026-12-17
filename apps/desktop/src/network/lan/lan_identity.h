@@ -43,6 +43,7 @@ unsigned ParsePort(const std::string& value);
 std::pair<std::string, unsigned> ParseEndpoint(const std::string& value,
                                                unsigned default_port);
 bool IsIpAddress(const std::string& value);
+bool IsLoopbackAddress(const std::string& value);
 std::string NormalizeAddress(const std::string& value);
 std::string FormatEndpoint(const std::string& address, unsigned port);
 inline constexpr char kAllInterfaces[] = "::";

@@ -60,6 +60,7 @@ export struct MobileIcon {
       case 'microphone': return ["M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"];
       case 'audio': return ["M3 9h4l5-5v16l-5-5H3zM17 6a8 8 0 0 1 0 12M15 9a4 4 0 0 1 0 6"];
       case 'key': return ["M2.0 8.0a5.0 5.0 0 1 0 10.0 0a5.0 5.0 0 1 0 -10.0 0", "M10.5 11.5L19 20m-4-4 3-3m0 6 3-3M6 7h.01"];
+      case 'usb': return ["M12 21V5M12 9l-4-3M12 13l4-3M9 4a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M18 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0"];
       default: return ['M12 10v7M12 6h.01'];
     }
   }

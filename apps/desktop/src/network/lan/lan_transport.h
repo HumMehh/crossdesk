@@ -32,6 +32,9 @@ class Transport {
   ~Transport();
   Transport(const Transport&) = delete;
   Transport& operator=(const Transport&) = delete;
+  // USB tunnel mode accepts authenticated channels whose peers are both
+  // loopback. Ordinary LAN paths keep rejecting them.
+  void SetAllowLoopback(bool enabled);
   struct Listener {
     uint64_t id;
     unsigned port;

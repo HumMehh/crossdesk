@@ -84,6 +84,7 @@ def mobile_project():
     (project / 'native').mkdir(exist_ok=True)
     (project / 'native/session.h').unlink(missing_ok=True)
     shutil.copy2(APP / 'native/mobile_session.h', project / 'native/mobile_session.h')
+    shutil.copy2(APP / 'native/mobile_usb_relay.h', project / 'native/mobile_usb_relay.h')
     for name in ['hvigorfile.ts', 'oh-package.json5', 'entry/hvigorfile.ts', 'entry/build-profile.json5', 'entry/oh-package.json5']:
         shutil.copy2(APP / name, project / name)
     profile = json.loads((APP / 'build-profile.json5').read_text())

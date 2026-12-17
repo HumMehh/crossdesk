@@ -94,6 +94,8 @@ class SessionManager {
     return identity_.PortFor(identity_.listen_all() ? kAllInterfaces : address);
   }
   void Configure(const std::string& address, unsigned port);
+  // Enables loopback direct channels and fixed media ports for the USB tunnel.
+  void SetUsbDirect(bool enabled);
   void IssueInvite(int minutes, int uses = TemporaryPassword::unlimited);
   void RevokeInvite();
   const TemporaryPassword& invite() const { return invite_; }
@@ -168,6 +170,7 @@ class SessionManager {
   std::map<std::string, ListenerIssue> listener_errors_, listener_warnings_;
   uint64_t epoch_ = 1;
   bool accepting_ = true;
+  bool usb_direct_ = false;
   bool stopping_ = false, network_drained_ = false;
   std::chrono::steady_clock::time_point interface_check_{};
   std::future<std::pair<std::string, nlohmann::json>> reset_job_;

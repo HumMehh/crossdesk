@@ -174,12 +174,11 @@ export class MobilePlatform {
         const win = this.context.windowStage.getMainWindowSync();
         const session = this.active;
         const phone = deviceInfo.deviceType === 'phone';
-        if (phone) {
-          // The window manager applies bar visibility in fullscreen and manages it in split screen.
-          const bars: Array<'status' | 'navigation'> = session ? [] : ['status', 'navigation'];
-          await win.setWindowSystemBarEnable(bars).catch(() => {});
-          await win.setSpecificSystemBarEnabled('navigationIndicator', !session).catch(() => {});
-        }
+        // The window manager applies bar visibility in fullscreen and manages it in split screen.
+        // Sessions are immersive on every device type, including tablets.
+        const bars: Array<'status' | 'navigation'> = session ? [] : ['status', 'navigation'];
+        await win.setWindowSystemBarEnable(bars).catch(() => {});
+        await win.setSpecificSystemBarEnabled('navigationIndicator', !session).catch(() => {});
         if (revision !== this.windowRevision) return;
         await win.setWindowKeepScreenOn(session);
         if (revision !== this.windowRevision) return;

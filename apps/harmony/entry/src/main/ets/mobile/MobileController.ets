@@ -12,6 +12,7 @@ import { MobilePlatform, MobileLifecycle } from './MobilePlatform';
 import { BrowserEvent, BrowserRequest, RemoteFiles, MobileTransfers, TransferItem, TransferState } from './MobileTransfers';
 import { AnnouncementInbox, AnnouncementItem, AnnouncementRequest, AnnouncementResponse } from './AnnouncementInbox';
 import { VideoSettings, VideoValues, NetworkStatistics, NetworkReport, RecentPresence, PresenceMessage, asciiKey } from './ControllerModels';
+import { MobileUsbTunnel, usbSignalPort } from './MobileUsbTunnel';
 
 interface Command {
   swap?: boolean;
@@ -78,6 +79,7 @@ export class MobileState {
   trustFingerprint: string = '';
   changedHostKey: boolean = false;
   page: string = 'home';
+  usbBusy: boolean = false;
   consent: boolean = false;
   privacyAvailable: boolean = false;
   modal: string = '';
@@ -180,7 +182,10 @@ export class MobileState {
   documentBack: string = 'about';
 }
 export class MobileController {
+  static readonly usbCommand: string = 'python3 apps/harmony/scripts/usb_direct.py';
   state: MobileState = new MobileState();
+  private usbTunnel?: MobileUsbTunnel;
+  private usbVideoApplied: boolean = false;
   store: MobileStore;
   platform: MobilePlatform;
   video: VideoSettings = new VideoSettings();
@@ -440,10 +445,49 @@ export class MobileController {
     if (password) { this.state.remember = true; this.startConnection(password, true); return; }
     this.state.notice = notice; this.state.modal = 'password';
   }
+  async usbConnect(): Promise<void> {
+    if (this.state.usbBusy || this.state.connecting || this.state.ready) return;
+    if (!this.state.consent) { this.state.modal = 'consent'; return; }
+    this.state.usbBusy = true;
+    try {
+      if (!this.usbTunnel) {
+        const tunnel = new MobileUsbTunnel();
+        await tunnel.start();
+        if (!this.foreground || !this.state.consent) { tunnel.stop(); return; }
+        tunnel.onClosed = () => this.usbTunnelClosed();
+        this.usbTunnel = tunnel;
+      }
+      this.state.remote = `127.0.0.1:${usbSignalPort}`;
+      await this.requestConnection(this.state.remote);
+    } catch {
+      this.stopUsbTunnel();
+      this.state.modal = 'usbHelp';
+    } finally {
+      this.state.usbBusy = false;
+    }
+  }
+  private stopUsbTunnel(): void {
+    const tunnel = this.usbTunnel;
+    this.usbTunnel = undefined;
+    if (tunnel) tunnel.stop();
+  }
+  private usbTunnelClosed(): void {
+    if (!this.usbTunnel) return;
+    this.usbTunnel = undefined;
+    if (this.state.connecting || this.state.ready) this.end(tr("USB 连接已断开"));
+  }
+  async copyUsbCommand(): Promise<void> {
+    try {
+      await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN,
+        MobileController.usbCommand));
+      this.toast(tr("命令已复制"));
+    } catch { this.toast(tr("复制失败，请重试")); }
+  }
   begin(password: string): void {
     if (this.state.modal === 'password') this.startConnection(password);
   }
   private startConnection(password: string, saved: boolean = false): void {
+    if (this.state.remote !== `127.0.0.1:${usbSignalPort}`) this.stopUsbTunnel();
     this.savedCredential = saved;
     if (this.state.connecting || this.state.ready) return;
     if (!this.state.consent || (!/^[0-9]{9}$/.test(this.state.remote) &&
@@ -461,6 +505,7 @@ export class MobileController {
     this.serviceAvailable = this.checkedRemote = false;
     this.previewEligible = this.state.previews; this.historySaved = false; this.previewSaved = this.previewPending = false; this.previewAttempts = 0;
     this.network = new NetworkStatistics();
+    this.usbVideoApplied = false;
     this.video = this.selectProfile(this.connectingId); this.syncVideo();
     this.resetResolutions();
     this.privacyScreen = new RemotePrivacyScreen(); this.syncPrivacy();
@@ -495,6 +540,7 @@ export class MobileController {
     else this.state.disconnectLockFailed = true;
   }
   end(reason: string): void {
+    this.stopUsbTunnel();
     if (this.lockTimeout >= 0) clearTimeout(this.lockTimeout);
     this.lockTimeout = -1;
     this.state.disconnectLockRequest = 0;
@@ -1238,6 +1284,12 @@ export class MobileController {
       this.store.metadata(this.scope(), this.connectingId, info.host_name, info.platform);
       const supported = this.video.supported; this.video.support(info.supports_video_settings === true, info.supports_high_frame_rate === true); this.syncVideo();
       if (this.state.ready && this.video.supported && !supported) this.sendVideo(this.video.selection, 0);
+      if (this.state.ready && this.video.supported && !this.usbVideoApplied &&
+          this.connectingId.startsWith('127.0.0.1:')) {
+        this.usbVideoApplied = true;
+        this.sendVideo({ quality: 2, frameRate: 60, preference: 2 },
+          VideoSettings.SAVE_QUALITY | VideoSettings.SAVE_RATE | VideoSettings.SAVE_PREFERENCE);
+      }
       this.receivedHostInfo = true; this.remoteVersion = info.app_version; this.checkRemote(info.app_version);
     }
   }

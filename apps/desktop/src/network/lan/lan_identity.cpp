@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include <asio/ip/address.hpp>
 #include <minirtc.h>
 #include "lan_password.h"
 #ifdef _WIN32
@@ -251,10 +252,20 @@ unsigned ParsePort(const std::string& value) {
   return port;
 }
 bool IsIpAddress(const std::string& value) {
+  if (IsLoopbackAddress(value)) return true;
   char normalized[129]{};
   return MiniRtcNormalizeDirectAddress(value.data(), value.size(), normalized, sizeof(normalized)) == 0;
 }
+bool IsLoopbackAddress(const std::string& value) {
+  asio::error_code error;
+  const auto address = asio::ip::make_address(value, error);
+  if (error) return false;
+  if (address.is_v4()) return (address.to_v4().to_uint() >> 24) == 127;
+  return address.to_v6().is_loopback();
+}
 std::string NormalizeAddress(const std::string& value) {
+  // The USB tunnel dials 127.0.0.1; the transport still gates loopback by mode.
+  if (IsLoopbackAddress(value)) return value;
   char normalized[129]{};
   Require(MiniRtcNormalizeDirectAddress(value.data(), value.size(), normalized, sizeof(normalized)) == 0,
           "Invalid LAN endpoint");

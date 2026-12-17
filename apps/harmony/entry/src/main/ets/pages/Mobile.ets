@@ -202,6 +202,17 @@ struct Mobile {
             action: () => this.controller?.requestConnection(this.state.remote) })
         }.width(96)
       }.width('100%')
+      Button({ type: ButtonType.Normal }) {
+        Row({ space: 8 }) {
+          MobileIcon({ name: 'usb', iconExtent: 18, color: this.theme.blue })
+          Text(tr("USB 直连")).fontSize(15).fontWeight(500).fontColor(this.theme.blue)
+          Blank()
+          if (this.state.usbBusy) { LoadingProgress().width(16).height(16).color(this.theme.blue) }
+          else { Text(tr("通过数据线连接电脑")).fontSize(12).fontColor(this.theme.secondary) }
+        }.width('100%')
+      }.width('100%').height(44).padding({ left: 14, right: 14 }).backgroundColor(this.theme.input).borderRadius(12)
+        .enabled(!this.state.usbBusy).onClick(() => this.controller?.usbConnect())
+        .accessibilityText(tr("USB 直连"))
     }.padding(18).width('100%').backgroundColor(this.theme.surface).borderRadius(20)
       .border({ width: 0.5, color: this.theme.line }).shadow({ radius: 14, color: '#0E000000', offsetY: 5 })
   }
@@ -913,6 +924,17 @@ struct Mobile {
       }.padding({ left: 26, right: 26, top: 24, bottom: 20 }).width('100%')
       this.Rule()
       this.Action(tr("取消连接"), () => this.controller?.end(''), true)
+    } else if (this.state.modal === 'usbHelp') {
+      Column({ space: 12 }) {
+        Text(tr("USB 直连不可用")).fontSize(20).fontWeight(600).fontColor(this.theme.ink).textAlign(TextAlign.Center).width('100%')
+        Text(tr("请先在电脑上开启 CrossDesk 的「IP 直连」，并运行下面的命令；同时确认平板已开启 USB 调试。"))
+          .fontSize(14).lineHeight(21).fontColor(this.theme.secondary).textAlign(TextAlign.Center).width('100%')
+        Text(MobileController.usbCommand).fontSize(12).fontColor(this.theme.ink).textAlign(TextAlign.Center)
+          .width('100%').padding(12).backgroundColor(this.theme.input).borderRadius(10)
+        this.Action(tr("复制命令"), () => this.controller?.copyUsbCommand())
+      }.padding(22).width('100%')
+      this.Rule()
+      this.Action(tr("知道了"), () => this.dismissModal())
     } else if (this.state.modal === 'windowsUnlock') {
       Column({ space: 16 }) {
         this.SheetHeader(tr("远端 Windows 已锁屏"))

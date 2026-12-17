@@ -8,3 +8,6 @@ export const mobileNormalizeProxy: (input: string, full?: boolean) => string | u
 export const mobileDirectEndpoint: (target: string, domainOnly?: boolean) => string;
 export const mobileGameLayout: (request: string) => string;
 export const mobileKeyboardMapping: (request: string) => string;
+export const mobileStartUsbRelay: (tcpPort: number, viewerPort: number, hostPort: number) => boolean;
+export const mobileStopUsbRelay: () => void;
+export const mobileUsbRelayStats: () => string;

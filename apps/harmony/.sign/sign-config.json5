@@ -1,0 +1,17 @@
+{
+  "signingConfigs": [
+    {
+      "name": "default",
+      "type": "HarmonyOS",
+      "material": {
+        "certpath": "/Users/humme/.ohos/config/default_harmony_0Zus_zDp3q0h_tU5xElWIY2SzhgXCgnv2TLqwVMc4BE=.cer",
+        "keyAlias": "debugKey",
+        "keyPassword": "0000001BB4C780E565AADAC4E71E124A36C1CB495FD16BD05E460AC52676CD5A2A42D95120D465713D5E12",
+        "profile": "/Users/humme/.ohos/config/default_harmony_0Zus_zDp3q0h_tU5xElWIY2SzhgXCgnv2TLqwVMc4BE=.p7b",
+        "signAlg": "SHA256withECDSA",
+        "storeFile": "/Users/humme/.ohos/config/default_harmony_0Zus_zDp3q0h_tU5xElWIY2SzhgXCgnv2TLqwVMc4BE=.p12",
+        "storePassword": "0000001BD9DD425EF665C074C76AD943F1356CB4BDDD9277DE7CC6C142F8CA183986C01DA1520A2842F37B"
+      }
+    }
+  ]
+}

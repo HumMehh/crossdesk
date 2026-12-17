@@ -237,6 +237,7 @@ struct Transport::Impl {
   asio::steady_timer timer{io};
   std::thread thread;
   std::atomic<bool> stopping{false};
+  std::atomic<bool> allow_loopback{false};
   std::atomic<uint64_t> next_id{1};
   std::map<uint64_t, std::shared_ptr<Server>> servers;
   std::map<uint64_t, std::shared_ptr<Client>> clients;
@@ -743,12 +744,18 @@ struct Transport::Impl {
       }
       c->local_address = SocketAddress(local.address());
       c->remote_address = SocketAddress(remote.address());
+      const bool usb_loopback =
+          allow_loopback.load() && IsLoopbackAddress(c->local_address) &&
+          IsLoopbackAddress(c->remote_address);
       const auto interfaces = LocalIpInterfaces();
-      if (MiniRtcIsDirectAddressPair(c->local_address.data(), c->local_address.size(),
-                                    c->remote_address.data(), c->remote_address.size()) != 1 ||
-          std::none_of(
-              interfaces.begin(), interfaces.end(),
-              [&](const auto& i) { return i.address == c->local_address; })) {
+      if (!usb_loopback &&
+          (MiniRtcIsDirectAddressPair(
+               c->local_address.data(), c->local_address.size(),
+               c->remote_address.data(), c->remote_address.size()) != 1 ||
+           std::none_of(interfaces.begin(), interfaces.end(),
+                        [&](const auto& i) {
+                          return i.address == c->local_address;
+                        }))) {
         c->state->error = "UnsupportedNetworkPath";
         Abort(c);
         return;
@@ -872,6 +879,9 @@ struct Transport::Impl {
 };
 Transport::Transport() : impl_(std::make_unique<Impl>()) {}
 Transport::~Transport() { Shutdown(); }
+void Transport::SetAllowLoopback(bool enabled) {
+  impl_->allow_loopback.store(enabled);
+}
 #ifdef _WIN32
 bool Transport::ClaimMachineListeners() {
   std::lock_guard lock(impl_->event_mutex);

@@ -1,5 +1,6 @@
 #include <napi/native_api.h>
 #include "mobile_session.h"
+#include "mobile_usb_relay.h"
 #include <cstring>
 #include <string>
 
@@ -113,6 +114,30 @@ napi_value CursorPixels(napi_env env, napi_callback_info) {
   napi_get_undefined(env, &result);
   return result;
 }
+napi_value StartUsbRelay(napi_env env, napi_callback_info info) {
+  size_t count = 3; napi_value arguments[3]; uint32_t values[3] = {0, 0, 0};
+  if (napi_get_cb_info(env, info, &count, arguments, nullptr, nullptr) != napi_ok ||
+      count != 3) {
+    napi_throw_type_error(env, nullptr, "Expected tcp, viewer and host ports"); return nullptr;
+  }
+  for (size_t i = 0; i < 3; ++i)
+    if (napi_get_value_uint32(env, arguments[i], &values[i]) != napi_ok) {
+      napi_throw_type_error(env, nullptr, "Invalid relay port"); return nullptr;
+    }
+  napi_value result;
+  napi_get_boolean(env, crossdesk::harmony::MobileStartUsbRelay(
+      values[0], values[1], values[2]), &result);
+  return result;
+}
+napi_value StopUsbRelay(napi_env env, napi_callback_info) {
+  crossdesk::harmony::MobileStopUsbRelay();
+  napi_value result; napi_get_undefined(env, &result); return result;
+}
+napi_value UsbRelayStats(napi_env env, napi_callback_info) {
+  const std::string data = crossdesk::harmony::MobileUsbRelayStats();
+  napi_value result;
+  napi_create_string_utf8(env, data.data(), data.size(), &result); return result;
+}
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
     {"mobileNormalizeProxy", nullptr, NormalizeProxy, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -124,9 +149,13 @@ napi_value Init(napi_env env, napi_value exports) {
     {"mobileKeyboardMapping", nullptr, KeyboardMapping, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileCommand", nullptr, Command, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"mobileCursorPixels", nullptr, CursorPixels, nullptr, nullptr, nullptr, napi_default, nullptr},
-    {"mobilePoll", nullptr, Poll, nullptr, nullptr, nullptr, napi_default, nullptr}};
+    {"mobilePoll", nullptr, Poll, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"mobileStartUsbRelay", nullptr, StartUsbRelay, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"mobileStopUsbRelay", nullptr, StopUsbRelay, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"mobileUsbRelayStats", nullptr, UsbRelayStats, nullptr, nullptr, nullptr, napi_default, nullptr}};
   napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
   napi_add_env_cleanup_hook(env, [](void*) {
+    crossdesk::harmony::MobileStopUsbRelay();
     crossdesk::harmony::MobileShutdown();
   }, nullptr);
   return exports;

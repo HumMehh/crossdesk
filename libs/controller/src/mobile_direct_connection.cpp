@@ -90,6 +90,10 @@ bool DirectConnection::Start(MiniRtcPeerPtr* peer, const std::string& endpoint,
       std::fprintf(stderr, "CrossDesk LAN dial %s\n", line.c_str());
     };
     auto manager = std::make_unique<lan::SessionManager>(peer, std::move(hooks));
+    // A loopback target is the tablet's hdc USB tunnel: pin the media ports and
+    // allow the loopback direct channel.
+    const auto target = lan::ParseEndpoint(endpoint, kDefaultPort);
+    if (lan::IsLoopbackAddress(target.first)) manager->SetUsbDirect(true);
     auto session =
         manager->Connect(endpoint, kDefaultPort, password, expected_key, saved);
     impl_->peer = peer;
