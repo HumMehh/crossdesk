@@ -234,6 +234,7 @@ export class MouseInput {
   private sender: (x: number, y: number, flag: number, scroll: number) => void;
   constructor(sender: (x: number, y: number, flag: number, scroll: number) => void) { this.sender = sender; }
   private physical: number = 0;
+  private pixelScroll: number = 0;
   private buttons(): number {
     return this.physical | this.virtualButtons | (this.gesture ? 1 : 0);
   }
@@ -289,10 +290,26 @@ export class MouseInput {
     this.sendChanges(previous);
   }
   click(right: boolean = false): void { if (!this.held() && (this.physical & (right ? 2 : 1)) === 0) { this.send(right ? 3 : 1); this.send(right ? 4 : 2); } }
-  scroll(delta: number, horizontal: boolean = false): void { if (delta !== 0) this.sender(this.x, this.y, horizontal ? 8 : 7, delta > 0 ? 1 : -1); }
+  // Wheel transport is in pixels end to end: the host injects pixel scroll
+  // events, so fractional amounts carry instead of snapping to whole lines.
+  // Host scroll events are wheel lines, so convert the reported distance with
+  // one fixed ratio. 75px keeps a notch at ~3 lines, matching a real wheel.
+  static readonly wheelPixelsPerLine: number = 75;
+  private scrollPixels: number = 0;
+  private emitScroll(pixels: number, horizontal: boolean): void {
+    if (!Number.isFinite(pixels) || pixels === 0) return;
+    this.scrollPixels += pixels / MouseInput.wheelPixelsPerLine;
+    const whole = Math.trunc(this.scrollPixels);
+    if (whole === 0) return;
+    this.scrollPixels -= whole;
+    this.sender(this.x, this.y, horizontal ? 8 : 7, whole);
+  }
+  scroll(delta: number, horizontal: boolean = false): void { this.emitScroll(delta, horizontal); }
+  scrollAxis(delta: number, horizontal: boolean = false): void { this.emitScroll(delta, horizontal); }
+  dragScroll(dy: number): void { this.emitScroll(-dy, false); }
   wheelAt(target: TouchPoint, steps: number, horizontal: boolean): void {
     this.x = target.x; this.y = target.y;
-    this.sender(this.x, this.y, horizontal ? 8 : 7, steps);
+    this.emitScroll(steps * MouseInput.wheelPixelsPerLine, horizontal);
   }
   release(): void {
     const previous = this.buttons();
@@ -561,6 +578,7 @@ export class TouchInput {
   private span: number = 0;
   private scrollX: number = 0;
   private scrollY: number = 0;
+  private pixelScroll: number = 0;
   readonly viewport: RemoteViewport;
   readonly mouse: MouseInput;
   constructor(viewport: RemoteViewport, mouse: MouseInput) { this.viewport = viewport; this.mouse = mouse; }
@@ -676,7 +694,7 @@ export class TouchInput {
         this.scrollX -= dx; this.scrollY += dy;
         const horizontal = Math.abs(this.scrollX) > Math.abs(this.scrollY);
         const distance = horizontal ? this.scrollX : this.scrollY;
-        const steps = Math.trunc(distance / 16);
+        const steps = Math.max(-3, Math.min(3, Math.trunc(distance / 32)));
         if (steps !== 0) {
           const target = pointer ?? (this.relative ? { x: this.mouse.x, y: this.mouse.y } :
             { x: this.viewport.x(this.startX), y: this.viewport.y(this.startY) });

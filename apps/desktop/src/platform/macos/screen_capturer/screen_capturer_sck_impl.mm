@@ -43,6 +43,49 @@ static constexpr auto kCaptureStartTimeout = std::chrono::seconds(5);
 
 enum class CaptureInterruption { failure, display_loss, user_stop };
 
+// Force HiDPI: a panel is often left on its 1x mode, which makes the remote
+// picture soft. When a 2x variant of the same logical size exists, switch to it
+// before capturing so every tier renders at full backing resolution.
+static void ForceDenseDisplayMode(CGDirectDisplayID display_id) {
+  CGDisplayModeRef current = CGDisplayCopyDisplayMode(display_id);
+  if (!current) return;
+  const size_t logical_w = CGDisplayModeGetWidth(current);
+  const size_t logical_h = CGDisplayModeGetHeight(current);
+  const size_t current_px = CGDisplayModeGetPixelWidth(current);
+  if (logical_w == 0 || current_px >= logical_w * 2) {
+    CGDisplayModeRelease(current);
+    return;
+  }
+  const void* key = kCGDisplayShowDuplicateLowResolutionModes;
+  const void* value = kCFBooleanTrue;
+  CFDictionaryRef options = CFDictionaryCreate(nullptr, &key, &value, 1,
+                                               &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+  CFArrayRef modes = CGDisplayCopyAllDisplayModes(display_id, options);
+  if (options) CFRelease(options);
+  CGDisplayModeRef best = nullptr;
+  size_t best_px = current_px;
+  if (modes) {
+    for (CFIndex i = 0; i < CFArrayGetCount(modes); ++i) {
+      auto mode = static_cast<CGDisplayModeRef>(
+          const_cast<void*>(CFArrayGetValueAtIndex(modes, i)));
+      if (!mode || !CGDisplayModeIsUsableForDesktopGUI(mode)) continue;
+      if (CGDisplayModeGetWidth(mode) != logical_w ||
+          CGDisplayModeGetHeight(mode) != logical_h)
+        continue;
+      const size_t px = CGDisplayModeGetPixelWidth(mode);
+      if (px > best_px) {
+        best_px = px;
+        best = mode;
+      }
+    }
+    if (best && CGDisplaySetDisplayMode(display_id, best, nullptr) == kCGErrorSuccess)
+      LOG_INFO("Forced HiDPI mode: {}x{} -> {}px wide", logical_w, logical_h, best_px);
+    CFRelease(modes);
+  }
+  CGDisplayModeRelease(current);
+}
+
 static CaptureInterruption ClassifyCaptureError(NSError* error) {
   if ([error.domain isEqualToString:SCStreamErrorDomain]) {
     if (error.code == SCStreamErrorUserStopped) return CaptureInterruption::user_stop;
@@ -876,6 +919,7 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
   // CGDisplayBounds is the full-display logical size in points, and the ratio
   // between the mode's pixel width and point width is the backing scale.
   const CGDirectDisplayID display_id = captured_display.displayID;
+  ForceDenseDisplayMode(display_id);
   const CGSize points = CGDisplayBounds(display_id).size;
   CGFloat scale = 1.0;
   if (CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display_id)) {
@@ -895,8 +939,17 @@ void ScreenCapturerSckImpl::OnShareableContentCreated(SCShareableContent *conten
     return;
   }
   // Ask SCK for an even NV12 surface within the same pixel budget as the encoder.
+  // A virtual/physical 3500-wide desktop otherwise makes ScreenCaptureKit
+  // produce and downscale full-size frames for every animation. The tablet
+  // viewport is 2800x1840; cap the capture below it so Genie/minimize effects
+  // stay inside the encoder and pacer budget.
+  // Lowered from 2800x1840: a full-size keyframe at this resolution drains
+  // slower than the admission budget and shows up as a periodic hitch on Wi-Fi.
+  constexpr int kMaxCaptureWidth = 2800;
+  constexpr int kMaxCaptureHeight = 1840;
   const auto [width, height] = minirtc::FitVideoResolution(
-      static_cast<int>(physical_width), static_cast<int>(physical_height), 0, 0);
+      static_cast<int>(physical_width), static_cast<int>(physical_height),
+      kMaxCaptureWidth, kMaxCaptureHeight);
   config.width = width;
   config.height = height;
   if (@available(macOS 14.0, *)) {

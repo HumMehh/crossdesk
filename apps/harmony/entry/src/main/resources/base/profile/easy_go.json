@@ -1,0 +1,13 @@
+{
+  "common": {},
+  "tablet": {
+    "multiModalInputOptions": {
+      "mouse2TouchEventMode": "disabled"
+    }
+  },
+  "2in1": {
+    "multiModalInputOptions": {
+      "mouse2TouchEventMode": "disabled"
+    }
+  }
+}

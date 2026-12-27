@@ -62,6 +62,7 @@ package("slint")
     end
 
     add_configs("shared", {description = "Build the Slint runtime as a shared library", default = true, type = "boolean", readonly = true})
+    add_configs("femtovg", {description = "Use the OpenGL femtovg renderer on macOS (no Skia/gn toolchain)", default = false, type = "boolean"})
     if is_plat("linux", "windows") then
         add_resources("1.19.1", "winit", "https://static.crates.io/crates/winit/winit-0.30.13.crate#/winit-0.30.13.tar.gz",
             "a6755fa58a9f8350bd1e472d4c3fcc25f824ec358933bba33306d0b63df5978d")
@@ -111,7 +112,7 @@ package("slint")
                 break
             end
         end
-        local use_macos_metal = package:is_plat("macosx")
+        local use_macos_metal = package:is_plat("macosx") and not package:config("femtovg")
         local configs = {
             "-DSLINT_BUILD_TESTING=OFF",
             "-DSLINT_BUILD_EXAMPLES=OFF",

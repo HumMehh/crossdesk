@@ -1279,8 +1279,7 @@ export component MainWindow inherits Window {
         && root.main-unobstructed;
     // Background downloads use the status bar. Opening or dismissing the
     // dialog explicitly replaces this binding for the rest of this launch.
-    in-out property <bool> update-open: root.update-available
-        && root.update-download-state == UpdateDownloadState.idle;
+    in-out property <bool> update-open: false;
     private property <bool> update-dialog-visible:
         root.update-open && root.update-available
         && !root.release-welcome-pending && !root.release-welcome-open;
@@ -2567,7 +2566,7 @@ export component MainWindow inherits Window {
                     font-size: 11px;
                     vertical-alignment: center;
                 }
-                if root.update-available && (status-bar.show-version || root.update-download-state != UpdateDownloadState.idle): VerticalLayout {
+                if root.update-available && root.update-download-state != UpdateDownloadState.idle: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
                     if root.update-download-state == UpdateDownloadState.downloading: UpdateBadge {

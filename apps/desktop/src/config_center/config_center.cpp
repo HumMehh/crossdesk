@@ -102,7 +102,7 @@ int ReadStartingBitrate(const CSimpleIniA& ini, const char* section,
   int bps = 0;
   const auto parsed = std::from_chars(value, end, bps);
   if (parsed.ec != std::errc{} || parsed.ptr != end ||
-      bps < 300'000 || bps > 20'000'000) {
+      bps < 300'000 || bps > 100'000'000) {
     if (invalid) {
       // Keep a short printable value for the notice. Malformed text and long
       // input still identify the affected key without breaking the layout.

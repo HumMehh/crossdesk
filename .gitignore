@@ -16,3 +16,6 @@ xcuserdata/
 
 # CLI npm dependencies
 node_modules/
+
+# HarmonyOS build cache
+.hvigor/

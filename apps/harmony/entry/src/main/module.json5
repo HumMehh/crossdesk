@@ -36,6 +36,7 @@
         ]
       }
     ],
+    "easyGo": "$profile:easy_go",
     "requestPermissions": [
       {
         "name": "ohos.permission.MICROPHONE",

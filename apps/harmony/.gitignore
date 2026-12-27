@@ -1,4 +1,5 @@
 .hvigor/
+.cache/
 .native/
 .idea/
 **/__pycache__/

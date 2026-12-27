@@ -224,6 +224,7 @@ export class MobileController {
   private remoteVersionRequest: number = 0;
   private checkingLocal: boolean = false;
   private checkedRemote: boolean = false;
+  private backgroundAudioMuted: boolean = false;
   private remoteVersion: string = '';
   get hostSystem(): string {
     const platform = this.state.platform;
@@ -283,7 +284,7 @@ export class MobileController {
   toast(text: string): void { if (this.foreground) promptAction.showToast({ message: text, duration: 3000 }); else this.state.notice = text; }
   async consent(): Promise<void> {
     if (!this.state.privacyAvailable) { this.state.notice = tr("隐私政策无法读取，请重新安装应用"); return; }
-    try { this.store.put('consent', true); this.state.consent = true; this.state.modal = ''; await this.ensureSignal(); this.checkLocal(); }
+    try { this.store.put('consent', true); this.state.consent = true; this.state.modal = ''; await this.ensureSignal(); }
     catch { this.toast(tr("无法保存联网授权，请重试")); }
   }
   revoke(): void {
@@ -294,17 +295,25 @@ export class MobileController {
   resume(): void {
     const afterBackground = !this.foreground;
     this.foreground = true; this.platform.resume(); this.syncPrivacy();
+    if (this.backgroundAudioMuted) { this.backgroundAudioMuted = false; if (this.state.ready) this.send({ op: 'mute', muted: this.state.muted }); }
+    this.maybeAutoStartMicrophone();
     if (this.state.consent) {
       if (this.started) this.send({ op: afterBackground ? 'resumeSignaling' : 'verifySignaling', session: this.session });
       else this.ensureSignal();
-      this.checkLocal(); this.inbox.connect(this.state.signal === 1);
+      this.inbox.connect(this.state.signal === 1);
     }
     else this.state.modal = 'consent';
   }
   background(): void {
     this.stopMicrophone();
     this.cancelWindowsUnlock();
-    this.foreground = false; this.uiEpoch++; this.release(); this.platform.background();
+    this.foreground = false; this.uiEpoch++; this.release();
+    const ready = this.state.ready;
+    void this.platform.background().then((active: boolean) => {
+      if (!active || !ready || this.foreground || this.platform.pipActive) return;
+      this.backgroundAudioMuted = true;
+      this.send({ op: 'mute', muted: true });
+    });
     this.localVersionRequest = this.remoteVersionRequest = 0; this.checkingLocal = false; this.inbox.connect(false);
     if (!this.state.ready && !this.platform.choosing) { if (this.state.connecting) this.end(''); this.stopSignal(); }
   }
@@ -508,6 +517,7 @@ export class MobileController {
     this.usbVideoApplied = false;
     this.video = this.selectProfile(this.connectingId); this.syncVideo();
     this.resetResolutions();
+    this.microphoneAutoTried = false;
     this.privacyScreen = new RemotePrivacyScreen(); this.syncPrivacy();
     this.store.put('lastRemote', this.state.remote); this.state.password = '';
     this.ensureSignal(); this.joinIfReady();
@@ -548,6 +558,7 @@ export class MobileController {
     this.state.lockOnDisconnect = undefined;
     this.state.otherControllersConnected = false;
     this.stopMicrophone();
+    this.backgroundAudioMuted = false;
     this.state.supportsMicrophone = false;
     this.cancelWindowsUnlock();
     this.release(); this.send({ op: 'disconnect' }); this.platform.disconnect();
@@ -569,7 +580,6 @@ export class MobileController {
     if (this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout); this.settingsTimeout = -1;
     this.selectProfile('');
     this.history(); if (reason) { this.state.notice = reason; this.state.modal = 'notice'; }
-    if (this.foreground && this.state.consent) this.checkLocal();
   }
   release(): void {
     this.releaseInput();
@@ -594,7 +604,12 @@ export class MobileController {
   }
   async toggleMicrophone(): Promise<void> {
     if (this.state.microphoneRequest) { this.stopMicrophone(); return; }
+    await this.startMicrophone();
+  }
+  private microphoneAutoTried: boolean = false;
+  private async startMicrophone(): Promise<void> {
     if (!this.foreground || !this.state.ready || this.state.viewOnly || !this.state.supportsMicrophone) return;
+    if (this.state.microphoneRequest) return;
     this.nextMicrophoneRequest = this.nextMicrophoneRequest % 0xffffffff + 1;
     const request = this.nextMicrophoneRequest;
     this.state.microphoneRequest = request;
@@ -610,6 +625,15 @@ export class MobileController {
       return;
     }
     this.send({ op: 'microphone', connection: this.connection, request: request });
+  }
+  // Microphone sharing is on by default: try once per connection as soon as
+  // both the session and host capability are known.
+  private maybeAutoStartMicrophone(): void {
+    if (this.microphoneAutoTried) return;
+    if (!this.state.ready || !this.state.supportsMicrophone || this.state.viewOnly) return;
+    this.microphoneAutoTried = true;
+    if (!this.foreground || this.state.microphoneRequest) return;
+    void this.startMicrophone();
   }
   gameInput(control: number, x: number, y: number, binding: number): void {
     if (this.state.viewOnly || !this.state.ready || (control !== 0 && (!this.foreground || this.state.modal || (control === 2 && !this.state.supportsRelativeMouse)))) return;
@@ -915,15 +939,6 @@ export class MobileController {
     if (body) this.send({ op: 'version', body: body, local: true, version: this.state.version, request: request });
     else if (manual) this.state.updateStatus = tr("检查失败，请稍后重试");
   }
-  private async checkRemote(version: string): Promise<void> {
-    if (this.checkedRemote || !this.foreground || !this.state.consent || !this.state.ready) return;
-    this.checkedRemote = true;
-    if (!version || !/^\d+\.\d+\.\d+/.test(version)) { this.state.notice = tr("被控端版本过低，请升级到最新版本。"); this.state.modal = 'upgrade'; return; }
-    const request = ++this.versionRequest, connection = this.connection; this.remoteVersionRequest = request;
-    const body = await this.platform.version();
-    if (body && request === this.remoteVersionRequest && connection === this.connection && this.foreground && this.state.consent)
-      this.send({ op: 'version', body: body, version: version, request: request });
-  }
   document(name: string, title: string, back: string = 'about'): void {
     try {
       this.state.documentText = name === 'PRIVACY.md' ? this.privacy : util.TextDecoder.create('utf-8').decodeWithStream(this.context.resourceManager.getRawFileContentSync(name));
@@ -1105,8 +1120,6 @@ export class MobileController {
       if (e.request === this.localVersionRequest && this.foreground && this.state.consent) {
         if (e.ok) { this.state.update = e.latest ?? ''; this.state.updateStatus = this.state.update ? tr("发现新版本 {0}", [String(this.state.update)]) : tr("已是最新版本"); }
         else this.state.updateStatus = tr("暂无鸿蒙版本信息，请稍后重试");
-      } else if (e.request === this.remoteVersionRequest && e.ok && e.latest && this.foreground && this.state.ready) {
-        this.state.notice = tr("被控端版本过低，请升级到最新版本。"); this.state.modal = 'upgrade';
       }
     } else if (e.type === 'error') {
       this.state.signalText = e.text ?? tr("连接失败"); if (this.state.connecting) { this.end(e.text ?? tr("连接失败")); this.stopSignal(); }
@@ -1230,8 +1243,16 @@ export class MobileController {
     this.platform.connected(this.state.autoRotate, this.state.autoPictureInPicture, this.state.lockedLandscape);
     this.presentWindowsUnlock();
     this.syncResolutions();
-    if (this.video.supported && this.video.requestId === 0) this.sendVideo(this.video.selection, 0);
-    if (this.receivedHostInfo) this.checkRemote(this.remoteVersion);
+    this.maybeAutoStartMicrophone();
+    if (this.video.supported && this.video.requestId === 0) {
+      if (this.connectingId.startsWith('127.0.0.1:')) {
+        this.usbVideoApplied = true;
+        this.sendVideo({ quality: 2, frameRate: 60, preference: 0 },
+          VideoSettings.SAVE_QUALITY | VideoSettings.SAVE_RATE | VideoSettings.SAVE_PREFERENCE);
+      } else {
+        this.sendVideo(this.video.selection, 0);
+      }
+    }
   }
   private data(message: ControlData): void {
     if (message.type === 23) {
@@ -1269,6 +1290,7 @@ export class MobileController {
       this.state.otherControllersConnected = info.other_controllers_connected === true;
       this.state.supportsMicrophone = info.supports_microphone === true;
       if (!this.state.supportsMicrophone) this.stopMicrophone();
+      else this.maybeAutoStartMicrophone();
       const textInput = info.supports_text_input === true;
       if (this.state.supportsTextInput !== textInput) this.release();
       this.state.supportsTextInput = textInput;
@@ -1287,10 +1309,10 @@ export class MobileController {
       if (this.state.ready && this.video.supported && !this.usbVideoApplied &&
           this.connectingId.startsWith('127.0.0.1:')) {
         this.usbVideoApplied = true;
-        this.sendVideo({ quality: 2, frameRate: 60, preference: 2 },
+        this.sendVideo({ quality: 2, frameRate: 60, preference: 0 },
           VideoSettings.SAVE_QUALITY | VideoSettings.SAVE_RATE | VideoSettings.SAVE_PREFERENCE);
       }
-      this.receivedHostInfo = true; this.remoteVersion = info.app_version; this.checkRemote(info.app_version);
+      this.receivedHostInfo = true; this.remoteVersion = info.app_version;
     }
   }
 }

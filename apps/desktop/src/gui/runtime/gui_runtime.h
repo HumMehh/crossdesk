@@ -31,6 +31,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "features/settings/settings_manager.h"
 #include "features/settings/remote_display_settings_store.h"
 #include "network/lan/lan_session_manager.h"
+#include "network/lan/usb_direct_host.h"
 #include "privacy_controller.h"
 #include "runtime/gui_state.h"
 #include "runtime/disconnect_lock_policy.h"
@@ -91,6 +92,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::shared_ptr<PeerEventHandler> ControllerEvents(const std::string& id);
   std::vector<std::string> ConnectedControllers(uint64_t* newest_epoch = nullptr);
   std::unique_ptr<lan::SessionManager> lan_;
+  std::unique_ptr<lan::UsbDirectHost> usb_host_;
+  bool usb_mode_applied_ = false;
   std::string lan_error_, lan_expected_key_;
   bool lan_saved_password_ = false;
 

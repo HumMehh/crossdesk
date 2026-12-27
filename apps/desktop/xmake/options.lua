@@ -34,6 +34,12 @@ function setup_options_and_dependencies(enable_dependencies)
         set_description("Public WSS ingress port for full-proxy desktop sessions")
     option_end()
 
+    option("CROSSDESK_SLINT_FEMTOVG")
+        set_default(false)
+        set_showmenu(true)
+        set_description("Build Slint with the OpenGL femtovg renderer (local builds without Skia)")
+    option_end()
+
     option("CROSSDESK_PORTABLE")
         set_default(false)
         set_showmenu(true)
@@ -64,7 +70,10 @@ function setup_options_and_dependencies(enable_dependencies)
     add_requireconfs("**.openssl", "**.openssl3",
         {version = "3.3.2", system = false, override = true})
     add_requires("spdlog 1.14.1", {system = false})
-    add_requires("slint 1.19.1", {configs = {shared = true}})
+    add_requires("slint 1.19.1", {configs = {shared = true, femtovg = is_config("CROSSDESK_SLINT_FEMTOVG", true)}})
+    if is_config("CROSSDESK_SLINT_FEMTOVG", true) then
+        add_defines("CROSSDESK_SLINT_FEMTOVG=1")
+    end
     if is_plat("linux") then
         add_requires("crossdesk_sdl3 3.2.26", {alias = "libsdl3", system = false,
             configs = {shared = false}})

@@ -104,6 +104,17 @@ void GuiRuntime::InitializeLan() {
     params.turn_mode = MiniRtcTurnDisabled;
     params.direct_start_bitrate_bps = config_center_->GetDirectStartBitrateBps();
     params.relay_start_bitrate_bps = config_center_->GetRelayStartBitrateBps();
+    // Only the USB/hdc loopback tunnel (a TCP relay that the delay-based
+    // estimator misreads as congestion) starts high and keeps a bitrate
+    // floor. Real LAN/Wi-Fi direct sessions use the configured starting
+    // bitrate and let the estimator back off normally.
+    const bool usb_loopback =
+        session->channel &&
+        lan::IsLoopbackAddress(session->channel->local_address) &&
+        lan::IsLoopbackAddress(session->channel->remote_address);
+    if (usb_loopback) {
+      params.direct_start_bitrate_bps = 24000000;
+    }
     params.disable_receiver_padding_probing =
         config_center_->IsReceiverPaddingProbingDisabled();
     params.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();
@@ -111,7 +122,8 @@ void GuiRuntime::InitializeLan() {
     params.video_quality = MiniRtcVideoQualityHigh;
     params.video_frame_rate = 60;
     params.video_degradation_preference =
-        MiniRtcVideoDegradationPreferenceMaintainResolution;
+        usb_loopback ? MiniRtcVideoDegradationPreferenceMaintainFrameRate
+                     : MiniRtcVideoDegradationPreferenceMaintainResolution;
     params.on_receive_audio_buffer = PeerEventHandler::OnReceiveAudioBuffer;
     params.on_receive_data_buffer = PeerEventHandler::OnReceiveDataBuffer;
     params.on_connection_status = PeerEventHandler::OnConnectionStatus;
@@ -195,6 +207,15 @@ void GuiRuntime::InitializeLan() {
     lan_error_ = error.what();
     LOG_ERROR("LAN initialization failed: {}", error.what());
   }
+  if (lan_ && !usb_host_) {
+    // The USB tunnel is device-local, so keep the whole chain on loopback.
+    // It then works with no network at all and never goes stale when Wi-Fi
+    // drops mid-session.
+    usb_host_ = std::make_unique<lan::UsbDirectHost>([] {
+      return std::string("127.0.0.1");
+    });
+    usb_host_->Start();
+  }
 }
 void GuiRuntime::ApplyLanSettings() {
   if (unattended_host_) return;  // The host loop coordinates listener ownership.
@@ -231,12 +252,22 @@ void GuiRuntime::TickLan() {
   if (lan_waiting_for_time_ && (network_time_ == NetworkTimeStatus::Ready ||
                                 network_time_ == NetworkTimeStatus::System))
     InitializeLan();
+  if (usb_host_ && lan_) {
+    const bool usb_mode = usb_host_->usb_mode();
+    if (usb_mode != usb_mode_applied_) {
+      lan_->SetUsbDirect(usb_mode);
+      lan_->SetUsbMediaPort(usb_mode ? 48611 : 0);
+      usb_mode_applied_ = usb_mode;
+    }
+  }
   if (lan_) lan_->Tick();
   if (lan_ && lan_stopping_ && lan_->Quiescent()) {
     // Drain async authentication, media preparation and callbacks before
     // releasing the manager. A quick off/on waits here before rebinding.
+    if (usb_host_) usb_host_->Stop();
     lan_.reset();
     lan_stopping_ = false;
+    usb_mode_applied_ = false;
     if (!unattended_host_) InitializeLan();
   }
 }

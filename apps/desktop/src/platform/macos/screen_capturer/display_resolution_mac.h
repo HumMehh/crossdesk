@@ -21,6 +21,7 @@
 #include "display_info.h"
 #include "display_topology_mac.h"
 #include "../virtual_display/headless_display.h"
+#include "../virtual_display/tier_display_mac.h"
 #include <display_resolution.h>
 
 namespace crossdesk {
@@ -103,11 +104,13 @@ public:
     const double scale = double(CGDisplayModeGetPixelWidth(current)) /
                          CGDisplayModeGetWidth(current);
     const double refresh = CGDisplayModeGetRefreshRate(current);
+    // Prefer the densest variant of a logical size so a display never falls
+    // back to its 1x mode when a HiDPI one exists. Without this the picker
+    // could hand out a soft, non-Retina mode for the same resolution.
+    (void)scale;
     const auto rank = [&](CGDisplayModeRef mode) {
       return std::make_tuple(
-          std::abs(double(CGDisplayModeGetPixelWidth(mode)) /
-                       CGDisplayModeGetWidth(mode) -
-                   scale),
+          -double(CGDisplayModeGetPixelWidth(mode)),
           std::abs(CGDisplayModeGetRefreshRate(mode) - refresh),
           CGDisplayModeGetIODisplayModeID(mode) !=
               CGDisplayModeGetIODisplayModeID(current));
@@ -183,6 +186,14 @@ QueryMacDisplayResolutions(const std::vector<DisplayInfo> &displays) {
       continue;
     for (auto mode : modes.Choices())
       info.modes.push_back(MacDisplayResolution(mode));
+    // Panels rarely expose every tier, so offer the missing ones anyway: they
+    // are served by mirroring the panel onto a HiDPI tier display.
+    for (const auto& tier : kMacHiDpiTiers) {
+      DisplayResolution wanted{tier.width, tier.height};
+      if (std::none_of(info.modes.begin(), info.modes.end(),
+                       [&](const DisplayResolution& mode) { return mode == wanted; }))
+        info.modes.push_back(wanted);
+    }
     result.push_back(std::move(info));
   }
   return result;
@@ -200,10 +211,16 @@ inline bool ApplyMacDisplayResolution(const std::vector<DisplayInfo> &displays,
       key != change.display_key)
     return false;
   MacResolutionModes modes(id);
+  const bool tier_active = MacTierDisplay::Instance().active() &&
+                           MacTierDisplay::Instance().physical_id() == id;
   const auto matches = [&](CGDisplayModeRef mode) {
     return MacDisplayResolution(mode) == change.resolution &&
            (!pixel_size || MacDisplayPixelSize(mode) == pixel_size);
   };
+  // A previously mirrored tier owns the panel's mode; drop it before choosing
+  // a native one so the comparison below sees the real display state.
+  if (tier_active && !(MacDisplayResolution(modes.current) == change.resolution))
+    MacTierDisplay::Instance().Deactivate();
   if (matches(modes.current)) return true;
   for (auto mode : modes.Choices(pixel_size)) {
     if (!(MacDisplayResolution(mode) == change.resolution))
@@ -220,6 +237,10 @@ inline bool ApplyMacDisplayResolution(const std::vector<DisplayInfo> &displays,
       CGDisplaySetDisplayMode(id, modes.current, nullptr);
     return accepted;
   }
+  // No native mode found: mirror the panel onto a HiDPI tier display.
+  if (!pixel_size && IsMacHiDpiTier(change.resolution.width, change.resolution.height))
+    return MacTierDisplay::Instance().Activate(id, change.resolution.width,
+                                               change.resolution.height);
   return false;
 }
 
@@ -256,6 +277,8 @@ CaptureMacDisplayResolution(const std::vector<DisplayInfo> &displays,
     return {};
   const bool headless = MacHeadlessDisplay::NameFor(id) != nullptr;
   return [display, key, original, headless] {
+    // A mirrored tier owns the display until it is released.
+    if (MacTierDisplay::Instance().active()) MacTierDisplay::Instance().Deactivate();
     CGDirectDisplayID id = 0;
     std::string current_key;
     if (!ResolveMacResolutionDisplay(display, id, current_key)) {

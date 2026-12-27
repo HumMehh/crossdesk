@@ -49,6 +49,7 @@ class PlatformMouseController final : public MouseController {
   unsigned pressed_buttons_ = 0;
   int last_pointer_x_ = 0, last_pointer_y_ = 0;
   std::array<ClickTracker, kMouseButtonCount> click_trackers_{};
+  std::chrono::steady_clock::time_point last_scroll_time_{};
 };
 }  // namespace crossdesk
 #endif

@@ -4,7 +4,7 @@ import { KeyCode, pointer } from '@kit.InputKit';
 import { RemoteShortcut, RemoteShortcuts } from './RemoteShortcuts';
 import { RemoteShortcutPanel, RemoteShortcutManager } from './RemoteShortcutPanel';
 import { tr } from './Localization';
-import { ResolutionMode, resolutionLabel } from './RemoteDisplayResolutions';
+import { ResolutionMode, resolutionLabel, resolutionMenuLabel, orderResolutionModes } from './RemoteDisplayResolutions';
 import { MobileController, MobileState } from './MobileController';
 import { RemoteEntry, RemoteFiles, MobileTransfers, TransferItem, TransferState } from './MobileTransfers';
 import { RemoteViewport, MouseInput, TouchInput, NativeTouchInput, TouchPoint, clamp, NetworkStatistics, Traffic, asciiKey, videoFrameRates } from './ControllerModels';
@@ -89,6 +89,11 @@ export struct MobileRemoteView {
   @State private physicalCursor: boolean = false;
   private hidSystemPointer: boolean = false;
   private lastPhysicalX: number = -1;
+  private static readonly axisToolTouchpad: number = 9;
+  private lastAxisAt: number = 0;
+  private axisHadUpdate: boolean = false;
+  private middleScroll: boolean = false;
+  private lastMiddleY: number = -1;
   private lastPhysicalY: number = -1;
   @State private leftHeld: boolean = false;
   @State private rightHeld: boolean = false;
@@ -438,14 +443,75 @@ export struct MobileRemoteView {
   }
   private physicalMouse(event: MouseEvent): void {
     if (event.sourceTool === SourceTool.Pen || this.penId >= 0) return;
+    // The wheel emits a synthetic Move pinned to the widget origin right after
+    // each axis event; only that one is dropped so real motion keeps working.
+    if (event.action === MouseAction.Move && event.x <= 0 && event.y <= 0 &&
+        Date.now() - this.lastAxisAt < 150) return;
+    const button = event.button === MouseButton.Left ? 0 : event.button === MouseButton.Right ? 1 : event.button === MouseButton.Middle ? 2 : -1;
+    // Scroll workaround for devices whose wheel arrives only as MouseMove:
+    // hold the middle button and drag vertically to scroll.
+    if (button === 2 && (event.action === MouseAction.Press || event.action === MouseAction.Release)) {
+      this.middleScroll = event.action === MouseAction.Press;
+      this.lastMiddleY = event.y;
+      this.mouse.physicalButton(2, event.action === MouseAction.Press);
+      return;
+    }
+    if (this.middleScroll && event.action === MouseAction.Move) {
+      const dy = event.y - this.lastMiddleY;
+      this.lastMiddleY = event.y;
+      if (Math.abs(dy) >= 1) this.mouse.dragScroll(dy);
+      return;
+    }
     this.touches.forgetTap();
     if (!this.viewport.contains(event.x, event.y) && event.action !== MouseAction.Release) {
       this.hideSystemPointer(false); return;
     }
     this.movePhysicalPointer(event.x, event.y, event.action === MouseAction.Move);
-    const button = event.button === MouseButton.Left ? 0 : event.button === MouseButton.Right ? 1 : event.button === MouseButton.Middle ? 2 : -1;
     if (button >= 0 && (event.action === MouseAction.Press || event.action === MouseAction.Release))
       this.mouse.physicalButton(button, event.action === MouseAction.Press);
+  }
+  // Two-finger touchpad pans arrive as gestures, not axis events. Skip them
+  // while a wheel axis gesture is active so one notch never scrolls twice.
+  private panScroll(event: GestureEvent): void {
+    if (Date.now() - this.lastAxisAt < 150) return;
+    const vertical = event.axisVertical ?? 0;
+    const horizontal = event.axisHorizontal ?? 0;
+    if (vertical !== 0) this.mouse.scrollAxis(-vertical, false);
+    if (horizontal !== 0) this.mouse.scrollAxis(horizontal, true);
+  }
+  private hoverMove(event: HoverEvent): void {
+    if (event.x !== undefined && event.y !== undefined && event.x <= 0 && event.y <= 0 &&
+        Date.now() - this.lastAxisAt < 150) return;
+    if (this.gameActive || this.state.viewOnly || !this.state.ready || !this.state.hasFrame || this.state.modal ||
+        this.penId >= 0 || event.x === undefined || event.y === undefined || !this.viewport.contains(event.x, event.y)) {
+      this.hideSystemPointer(false); return;
+    }
+    this.movePhysicalPointer(event.x, event.y, event.sourceTool !== SourceTool.Pen);
+  }
+  // A physical wheel or a keyboard-cover touchpad scroll must reach the host
+  // even when the pointer is near/outside the video letterbox. The XComponent
+  // is a native surface, so attach the same handler there as on the focusable
+  // overlay; the short timestamp guard suppresses a duplicated delivery.
+  private axisEvent(event: AxisEvent): void {
+    if (this.gameActive || this.state.viewOnly || this.state.modal ||
+        !this.state.ready || !this.state.hasFrame) return;
+    this.touches.forgetTap();
+    this.lastAxisAt = Date.now();
+    const act = event.action;
+    const vertical = event.getVerticalAxisValue();
+    const horizontal = event.getHorizontalAxisValue();
+    if (act === AxisAction.BEGIN) this.axisHadUpdate = false;
+    const ended = act === AxisAction.END || act === AxisAction.CANCEL;
+    // Both wheel (tool 7) and touchpad (tool 9) report each event as its own
+    // delta; a fast spin arrives as many identical-valued updates. Treating
+    // them as a running total dropped all but the first one.
+    const use = act === AxisAction.UPDATE || (ended && !this.axisHadUpdate);
+    if (use) {
+      if (vertical !== 0) this.mouse.scrollAxis(-vertical, false);
+      if (horizontal !== 0) this.mouse.scrollAxis(horizontal, true);
+    }
+    if (act === AxisAction.UPDATE) this.axisHadUpdate = true;
+    if (ended) this.axisHadUpdate = false;
   }
   private orbX(): number {
     return this.orbDragX ?? (this.orbDockedLeft ? 0 : Math.max(0, this.viewWidth - orbSize));
@@ -773,8 +839,8 @@ export struct MobileRemoteView {
   @Builder
   ResolutionMenu(modes: ResolutionMode[], displayId: number, displayKey: string) {
     Menu() {
-      ForEach(modes, (mode: ResolutionMode) => {
-        MenuItem({ content: resolutionLabel(mode) })
+      ForEach(orderResolutionModes(modes), (mode: ResolutionMode) => {
+        MenuItem({ content: resolutionMenuLabel(mode) })
           .onClick(() => this.controller?.updateResolution(mode, displayId, displayKey))
       }, (mode: ResolutionMode) => resolutionLabel(mode))
     }
@@ -1149,6 +1215,7 @@ export struct MobileRemoteView {
         .width(this.videoWidth).height(this.videoHeight).position({ x: this.videoLeft, y: this.videoTop })
         .scale({ x: this.zoom, y: this.zoom }).onLoad(() => this.controller?.surface(this.surface.getXComponentSurfaceId(), this.surface))
         .onDestroy(() => this.controller?.surface('0'))
+        .onAxisEvent((e: AxisEvent) => this.axisEvent(e))
       if (!this.state.hasFrame) {
         Column({ space: 12 }) {
           LoadingProgress().width(32).height(32).color(Color.White)
@@ -1156,25 +1223,17 @@ export struct MobileRemoteView {
         }.padding(20).constraintSize({ minWidth: 200 }).sessionStatusBackground()
           .position({ x: (this.viewWidth - 200) / 2, y: (this.viewHeight - 104) / 2 }).hitTestBehavior(HitTestMode.None)
       }
-      Text('').width('100%').height('100%').id('remoteKeyboardSurface').focusOnTouch(true)
-        .focusable(!this.shortcutManager).enabled(!this.shortcutManager).defaultFocus(true)
-        .onTouch((e: TouchEvent) => { if (!this.gameActive) this.touch(e); }).onMouse((e: MouseEvent) => { if (!this.gameActive) this.physicalMouse(e); })
+      // One full-screen Text is both the keyboard focus target and the
+      // pointer/axis hit target. Keeping a single Block layer avoids focus
+      // and hit-test splits that swallowed wheel events.
+      Text('').width('100%').height('100%').id('remoteKeyboardSurface')
+        .focusOnTouch(true).focusable(!this.shortcutManager).enabled(!this.shortcutManager).defaultFocus(true)
+        .hitTestBehavior(HitTestMode.Block)
+        .onTouch((e: TouchEvent) => { if (!this.gameActive) this.touch(e); })
+        .onMouse((e: MouseEvent) => { if (!this.gameActive) this.physicalMouse(e); })
         .onHover((inside: boolean) => { if (!inside) this.hideSystemPointer(false); })
-        .onHoverMove((event: HoverEvent) => {
-          if (this.gameActive || this.state.viewOnly || !this.state.ready || !this.state.hasFrame || this.state.modal ||
-              this.penId >= 0 || event.x === undefined || event.y === undefined || !this.viewport.contains(event.x, event.y)) {
-            this.hideSystemPointer(false); return;
-          }
-          this.movePhysicalPointer(event.x, event.y, event.sourceTool !== SourceTool.Pen);
-        })
-        .onAxisEvent((event: AxisEvent) => {
-          this.touches.forgetTap();
-          if (this.gameActive || !this.viewport.contains(event.x, event.y)) return;
-          this.mouse.move(this.viewport.x(event.x), this.viewport.y(event.y));
-          this.mouse.scroll(-event.getVerticalAxisValue());
-          this.mouse.scroll(event.getHorizontalAxisValue(), true);
-        })
-        .onFocus(() => { this.surfaceFocused = true; this.updateKeyboardFocus(); if (this.keyboard && this.systemKeyboard && !this.shortcutPanel) this.layoutKeyboard.show(); })
+        .onHoverMove((e: HoverEvent) => this.hoverMove(e))
+        .onAxisEvent((e: AxisEvent) => this.axisEvent(e))
         .onKeyPreIme((e: KeyEvent) => this.layoutKeyboard.preIme(e, this.state.prefersImeKeys,
           !this.state.keyboardProfile && this.swapMacCtrlCmd(), this.gameActive ? [] : this.state.mappedKeys,
           this.gameActive ? [] : this.state.mappedShortcuts))
@@ -1185,7 +1244,12 @@ export struct MobileRemoteView {
           const code = !this.state.keyboardProfile && this.swapMacCtrlCmd() ? MobileKeyboardInput.swapCtrlCmd(e.keyCode) : e.keyCode;
           this.controller?.physicalKey(code, e.type === KeyType.Down); return true;
         })
+        .onFocus(() => { this.surfaceFocused = true; this.updateKeyboardFocus(); if (this.keyboard && this.systemKeyboard && !this.shortcutPanel) this.layoutKeyboard.show(); })
         .onBlur(() => { this.surfaceFocused = false; this.updateKeyboardFocus(); this.hideSystemPointer(false); this.controller?.release(); })
+        .parallelGesture(PanGesture({ fingers: 2, direction: PanDirection.All, distance: 0 })
+          .onActionStart((e: GestureEvent) => this.panScroll(e))
+          .onActionUpdate((e: GestureEvent) => this.panScroll(e))
+          .onActionEnd((e: GestureEvent) => this.panScroll(e)))
         .accessibilityText(tr("单指轻点左击，滑动移动光标，长按后拖动。双指轻点右击，滑动滚动，捏合缩放。放大后三指平移画面。"))
       if (this.gameActive) {
         if (!this.menu && !this.state.modal && this.state.hasFrame) {

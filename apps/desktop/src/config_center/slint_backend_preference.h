@@ -16,7 +16,7 @@ enum class SlintBackendPreference { automatic, gpu, software };
 // Settings display these in enum order and persist the backend name.
 inline constexpr std::array<const char*, 3> kSlintBackendNames{
     "auto",
-#if defined(__APPLE__)
+#if defined(__APPLE__) && !defined(CROSSDESK_SLINT_FEMTOVG)
     "winit-skia",
 #else
     "winit-femtovg",

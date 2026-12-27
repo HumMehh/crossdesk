@@ -1,3 +1,4 @@
+#include "rd_log.h"
 #include "lan_session_manager.h"
 
 #include <openssl/crypto.h>
@@ -13,6 +14,11 @@
 #endif
 
 namespace crossdesk::lan {
+
+bool UsbDiagEnabled() {
+  static const bool enabled = std::getenv("CROSSDESK_DIAG") != nullptr;
+  return enabled;
+}
 namespace {
 using Clock = std::chrono::steady_clock;
 using Json = nlohmann::json;
@@ -503,11 +509,20 @@ void SessionManager::Prepare(const SessionPtr& s) {
   const bool usb_loopback =
       usb_direct_ && IsLoopbackAddress(s->channel->local_address) &&
       IsLoopbackAddress(s->channel->remote_address);
-  const uint16_t usb_media_port =
-      s->incoming ? kUsbHostMediaPort : kUsbViewerMediaPort;
+  // The mobile viewer pins its loopback relay; the desktop host pins its own
+  // port via SetUsbMediaPort so a proxied (non-loopback) channel still uses
+  // the fixed tunnel endpoint.
+  const bool pin_media_port = usb_media_port_ != 0 && s->incoming;
+  if (UsbDiagEnabled())
+    LOG_INFO("LAN session: usb_direct={} local={} remote={} loopback={} pin_media={}",
+             usb_direct_, s->channel->local_address, s->channel->remote_address,
+             usb_loopback, pin_media_port);
+  const uint16_t usb_media_port = pin_media_port
+      ? usb_media_port_
+      : (s->incoming ? kUsbHostMediaPort : kUsbViewerMediaPort);
   prepare_jobs_.push_back(
       {s, std::async(std::launch::async,
-                     [s, work = std::move(work), usb_loopback, usb_media_port] {
+                     [s, work = std::move(work), usb_loopback, pin_media_port, usb_media_port] {
          if (s->closing) return Prepared{};
          Prepared prepared = work();
          if (!prepared.peer || s->closing) return prepared;
@@ -523,10 +538,10 @@ void SessionManager::Prepare(const SessionPtr& s) {
          options.send_signal = Session::SendSignal;
          options.on_error = Session::Error;
          options.context = s.get();
-         if (usb_loopback) {
-           options.allow_loopback = true;
+         if (usb_loopback || pin_media_port) {
+           options.allow_loopback = usb_loopback;
            options.udp_port = usb_media_port;
-           options.advertised_local_address = "192.0.2.1";
+           if (usb_loopback) options.advertised_local_address = "192.0.2.1";
          }
          if (MiniRtcInitDirectPeer(prepared.peer, &options) != 0 ||
              (!s->closing &&

@@ -194,8 +194,22 @@ void GuiRuntime::HandleDisplayResolutionChanges() {
       RestoreHostDisplayResolutions();
       if (!active()) break;
       const auto available = QueryHostDisplayResolutions();
-      const auto display = std::find_if(available.begin(), available.end(),
+      auto display = std::find_if(available.begin(), available.end(),
           [&](const auto &info) { return info.display_key == preference.display_key; });
+      // The key embeds the transient CGDirectDisplayID. Match on the stable
+      // UUID suffix so a remembered resolution survives a restart or replug.
+      if (display == available.end()) {
+        const auto separator = preference.display_key.find('|');
+        if (separator != std::string::npos) {
+          const std::string uuid = preference.display_key.substr(separator);
+          display = std::find_if(available.begin(), available.end(),
+              [&](const auto &info) {
+                const auto at = info.display_key.find('|');
+                return at != std::string::npos &&
+                       info.display_key.substr(at) == uuid;
+              });
+        }
+      }
       if (display == available.end()) continue;
       // Resolve a fresh slot from the native identity: hotplug can reorder the
       // list, and another display must never inherit the remembered mode.

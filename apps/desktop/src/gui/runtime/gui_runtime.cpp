@@ -86,6 +86,10 @@ GuiRuntime::~GuiRuntime() {
   if (windows_service_worker_) windows_service_worker_->Reset();
 #endif
   clipboard_.Shutdown();
+  if (usb_host_) {
+    usb_host_->Stop();
+    usb_host_.reset();
+  }
   lan_.reset();
   transfers_.Shutdown();
   WaitForSessionCleanup();

@@ -221,9 +221,18 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
     // Inherit the marker so scroll smoothers can retag copies of this event.
     CGEventSourceSetUserData(source, kCrossDeskInjectedEvent);
     const bool vertical = mouse.flag == MouseFlag::wheel_vertical;
+    // Build a trackpad-style continuous scroll event. Apps read the point /
+    // fixed-point deltas for precise scrolling; a plain line-unit event is
+    // quantised and is what made fast wheel motion disappear.
+    // A discrete line-unit event is exactly what a physical wheel produces and
+    // is the one shape AppKit/Chromium never coalesce away. Continuous pixel
+    // events arriving in a burst get merged into a single gesture, which made
+    // "a bit faster" scroll only one step.
     mouse_event = CGEventCreateScrollWheelEvent(
         source, kCGScrollEventUnitLine, 2, vertical ? mouse.s : 0,
         vertical ? 0 : mouse.s);
+    if (std::getenv("CROSSDESK_DIAG"))
+      LOG_INFO("scroll inject px={} v={} at {}x{}", mouse.s, vertical, x, y);
     if (mouse_event && remote_action.mouse_display >= 0)
       CGEventSetLocation(mouse_event, mouse_point);
     CFRelease(source);

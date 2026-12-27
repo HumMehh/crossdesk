@@ -61,7 +61,8 @@ CDVirtualDisplay* CreateDisplay(unsigned serial) {
     CDVirtualDisplayDescriptor* descriptor = [[descriptor_class alloc] init];
     descriptor.name = @(kCrossDeskVirtualDisplayName);
     descriptor.maxPixelsWide = kMaxDisplayWidth;
-    descriptor.maxPixelsHigh = kMaxDisplayWidth * 9 / 16;
+    // The tallest tier (1920x1264) needs 2528 pixels at 2x.
+    descriptor.maxPixelsHigh = 2560;
     descriptor.sizeInMillimeters = CGSizeMake(509, 286);
     // Stable identity, distinct from standalone Snug screens.
     descriptor.vendorID = kVendor;
@@ -72,14 +73,23 @@ CDVirtualDisplay* CreateDisplay(unsigned serial) {
         initWithDescriptor:descriptor];
     if (!screen) return nil;
     CDVirtualDisplaySettings* settings = [[settings_class alloc] init];
-    settings.hiDPI = NO;
+    // Force HiDPI: every tier below is rendered at 2x and downsampled only for
+    // the network, so text stays sharp at every scaling step instead of
+    // falling back to a blurry 1x framebuffer.
+    settings.hiDPI = YES;
     NSMutableArray* modes = [NSMutableArray array];
     NSMutableArray* standardModes = [NSMutableArray array];
-    // Keep 1080p60 first as the preferred mode.
-    for (NSUInteger width : {1920u, kMaxDisplayWidth, 2560u, 1600u, 1280u}) {
+    // Tiers match the tablet panel (2800x1840, 1.52 aspect). 1400x920 is the
+    // only exact 2x step and stays first as the preferred mode.
+    struct HeadlessTier { NSUInteger width, height; };
+    const HeadlessTier tiers[] = {
+        {1400u, 920u},  {1280u, 840u},  {1120u, 736u},
+        {1680u, 1104u}, {1920u, 1264u}, {1440u, 810u},
+    };
+    for (const auto& tier : tiers) {
       for (int refresh : {60, 120, 144}) {
         CDVirtualDisplayMode* mode = [(CDVirtualDisplayMode*)[mode_class alloc]
-            initWithWidth:width height:width * 9 / 16 refreshRate:refresh];
+            initWithWidth:tier.width height:tier.height refreshRate:refresh];
         if (mode) {
           [modes addObject:mode];
           if (refresh == 60) [standardModes addObject:mode];
@@ -89,6 +99,9 @@ CDVirtualDisplay* CreateDisplay(unsigned serial) {
     settings.modes = modes;
     if ([screen applySettings:settings]) return screen;
     settings.modes = standardModes;
+    if ([screen applySettings:settings]) return screen;
+    // Fall back to a plain 1x desktop rather than no display at all.
+    settings.hiDPI = NO;
     return [screen applySettings:settings] ? screen : nil;
   } @catch (NSException* exception) {
     LOG_WARN("macOS virtual display API failed: {}", exception.name.UTF8String);

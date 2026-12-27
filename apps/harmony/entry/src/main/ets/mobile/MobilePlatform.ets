@@ -1,6 +1,7 @@
 import { tr } from './Localization';
 import { SelectedFile } from './MobileTransfers';
-import { deviceInfo } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common, wantAgent } from '@kit.AbilityKit';
 import { PiPWindow, window, display } from '@kit.ArkUI';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
@@ -41,7 +42,8 @@ export class MobilePlatform {
   private ended: (reason: string) => void;
   private release: () => void;
   private feedback: (message: string) => void;
-  private backgroundCancelled: () => void = () => {
+  private backgroundCancelled: (info: backgroundTaskManager.ContinuousTaskCancelInfo) => void = (info: backgroundTaskManager.ContinuousTaskCancelInfo) => {
+    hilog.warn(0, 'CrossDesk', 'Continuous task cancelled: id=%{public}d reason=%{public}d', info.id, info.reason);
     this.backgroundActive = false;
     if (this.active && !this.foreground && !this.pipActive && !this.choosing) this.ended(tr("系统已停止后台会话"));
   };
@@ -63,6 +65,11 @@ export class MobilePlatform {
     this.active = true; const generation = ++this.generation;
     this.muted = false; this.updateWindow();
     this.backgroundQueue = this.backgroundQueue.then(async () => {
+      await this.startContinuous(generation);
+    });
+    await this.backgroundQueue;
+  }
+  private async startContinuous(generation: number): Promise<void> {
     try {
       const agent = await wantAgent.getWantAgent({ wants: [{ bundleName: this.context.abilityInfo.bundleName,
         abilityName: this.context.abilityInfo.name }], operationType: wantAgent.OperationType.START_ABILITY,
@@ -71,9 +78,12 @@ export class MobilePlatform {
       await backgroundTaskManager.startBackgroundRunning(this.context, backgroundTaskManager.BackgroundMode.DATA_TRANSFER, agent);
       if (generation !== this.generation || !this.active) { await backgroundTaskManager.stopBackgroundRunning(this.context); return; }
       this.backgroundActive = true;
-    } catch { this.backgroundActive = false; }
-    });
-    await this.backgroundQueue;
+      hilog.info(0, 'CrossDesk', 'Continuous background session started');
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.error(0, 'CrossDesk', 'startBackgroundRunning failed: code=%{public}d message=%{public}s', err.code, err.message);
+      this.backgroundActive = false;
+    }
   }
   isLandscape(): boolean {
     try {
@@ -129,17 +139,27 @@ export class MobilePlatform {
     this.videoWidth = width; this.videoHeight = height;
     try { this.pip?.updateContentSize(width, height); } catch { /* Not supported on this device. */ }
   }
-  async background(): Promise<void> {
+  async background(): Promise<boolean> {
     this.foreground = false; this.release(); this.cancelRequests();
-    this.onVisibility(this.pipActive);
-    if (!this.active) return;
+    this.onVisibility(false);
+    if (!this.active) return false;
     const generation = this.generation;
     if (!this.choosing && this.pip && !this.pipActive) {
-      try { await this.pip.startPiP(); return; } catch { /* Fall back to the registered task. */ }
+      try {
+        await this.pip.startPiP();
+        if (generation === this.generation && !this.foreground && this.active && this.pipActive) return true;
+      } catch { /* Fall back to the registered continuous task. */ }
     }
     await this.backgroundQueue;
-    if (generation === this.generation && !this.foreground && this.active && !this.backgroundActive && !this.pipActive && !this.choosing)
-      this.ended(tr("系统未允许后台会话，连接已断开"));
+    if (generation !== this.generation || this.foreground || !this.active || this.choosing) return false;
+    if (!this.backgroundActive) await this.startContinuous(generation);
+    if (generation !== this.generation || this.foreground || !this.active || this.choosing) return false;
+    if (this.backgroundActive && !this.pipActive) {
+      this.onVisibility(true);
+      return true;
+    }
+    if (!this.pipActive) this.ended(tr("系统未允许后台会话，连接已断开"));
+    return false;
   }
   resume(): void { this.foreground = true; this.dismissPiP(); this.updateWindow(); this.onVisibility(true); }
   private async dismissPiP(): Promise<void> {

@@ -91,8 +91,15 @@ def mobile_project():
     profile['app']['signingConfigs'] = []
     for product in profile['app']['products']:
         product.pop('signingConfig', None)
-    (project / 'build-profile.json5').write_text(json.dumps(profile, indent=2)+'\n')
-    for name in ['entry/src/main/module.json5', 'entry/src/main/resources/base/profile/main_pages.json']:
+    existing = project / 'build-profile.json5'
+    text = json.dumps(profile, indent=2) + '\n'
+    if existing.exists():
+        previous = existing.read_text()
+        if 'signingConfigs' in previous and '\"signingConfigs\": []' not in previous and 'signingConfigs: []' not in previous:
+            text = previous
+    existing.write_text(text)
+    for name in ['entry/src/main/module.json5', 'entry/src/main/resources/base/profile/main_pages.json',
+                 'entry/src/main/resources/base/profile/easy_go.json']:
         target = project / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(APP / name, target)

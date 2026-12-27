@@ -261,7 +261,11 @@ bool IsLoopbackAddress(const std::string& value) {
   const auto address = asio::ip::make_address(value, error);
   if (error) return false;
   if (address.is_v4()) return (address.to_v4().to_uint() >> 24) == 127;
-  return address.to_v6().is_loopback();
+  const auto v6 = address.to_v6();
+  if (v6.is_loopback()) return true;
+  // A listener bound to "::" reports IPv4 loopback clients as ::ffff:127.x,
+  // so the USB tunnel must still be recognised as loopback traffic.
+  return v6.is_v4_mapped() && (v6.to_v4().to_uint() >> 24) == 127;
 }
 std::string NormalizeAddress(const std::string& value) {
   // The USB tunnel dials 127.0.0.1; the transport still gates loopback by mode.
